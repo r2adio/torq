@@ -1,25 +1,25 @@
 {
-  "name": "torq",
-  "version": "0.9.0",
-  "description": "bittorrent terminal client",
-  "type": "module",
-  "private": true,
-  "scripts": {
-    "start": "tsx src/index.ts",
-    "dev": "tsx watch src/index.ts",
-    "test": "node --import tsx --test",
-    "typecheck": "tsc --noEmit",
-    "check": "biome check",
-    "check:fix": "biome check --write --unsafe"
-  },
-  "devDependencies": {
-    "@biomejs/biome": "^2.5.13",
-    "@types/node": "^26.5.1",
-    "tsx": "^4.23.13",
-    "typescript": "^7.0.2"
-  },
-  "dependencies": {
-    "@earendil-works/pi-tui": "^0.85.1",
-    "chalk": "^6.0.0"
-  }
+	"name": "torq",
+	"version": "0.9.0",
+	"description": "bittorrent terminal client",
+	"type": "module",
+	"private": true,
+	"scripts": {
+		"start": "tsx src/index.ts",
+		"dev": "tsx watch src/index.ts",
+		"test": "node --import tsx --test",
+		"typecheck": "tsc --noEmit",
+		"check": "biome check",
+		"check:fix": "biome check --write --unsafe"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.5.14",
+		"@types/node": "^26.6.2",
+		"tsx": "^4.23.15",
+		"typescript": "^7.0.2"
+	},
+	"dependencies": {
+		"@earendil-works/pi-tui": "^0.87.1",
+		"chalk": "^6.0.0"
+	}
 }
