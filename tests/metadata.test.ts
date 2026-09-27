@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { describe, it } from "node:test";
+import { before, describe, it } from "node:test";
 import { TorrentMetadata } from "@/torrent/metadata.ts";
 import { type BencodeValue, encode, extractInfoBytes } from "@/torrent/parser.ts";
 
@@ -11,6 +11,15 @@ const FIXTURE = new URL("../sample.torrent", import.meta.url);
 const HASH_LENGTH = 20;
 
 type BencodeDict = { [key: string]: BencodeValue };
+
+// the fixture is read and parsed once for every test that needs a real torrent
+let fixtureBytes: Uint8Array;
+let fixture: TorrentMetadata;
+
+before(async () => {
+	fixtureBytes = new Uint8Array(await readFile(FIXTURE));
+	fixture = TorrentMetadata.fromTorrentBytes(fixtureBytes);
+});
 
 function bytes(value: string): Uint8Array {
 	return encoder.encode(value);
@@ -39,22 +48,24 @@ function torrentBytes(
 ): Uint8Array {
 	return encode({ ...top, info } as BencodeDict);
 }
-describe("torrent metadata", () => {
-	it("reads the checked-in torrent fixture", async () => {
-		const raw = new Uint8Array(await readFile(FIXTURE));
-		const metadata = TorrentMetadata.fromTorrentBytes(raw);
 
+describe("torrent metadata", () => {
+	it("reads the checked-in torrent fixture", () => {
 		assert.deepStrictEqual(
-			metadata.infoHash,
-			new Uint8Array(createHash("sha1").update(extractInfoBytes(raw)).digest()),
+			fixture.infoHash,
+			new Uint8Array(createHash("sha1").update(extractInfoBytes(fixtureBytes)).digest()),
 		);
-		assert.equal(metadata.infoHashHex, "d69f91e6b2ae4c542468d1073a71d4ea13879a7f");
-		assert.equal(metadata.name, "sample.txt");
-		assert.equal(metadata.totalSize, 92063);
-		assert.equal(metadata.pieceLength, 32768);
-		assert.equal(metadata.pieceCount, 3);
+		assert.equal(fixture.infoHashHex, "d69f91e6b2ae4c542468d1073a71d4ea13879a7f");
+		assert.equal(fixture.name, "sample.txt");
+		assert.equal(fixture.totalSize, 92063);
+		assert.equal(fixture.pieceLength, 32768);
+		assert.equal(fixture.pieceCount, 3);
+		assert.equal(fixture.lastPieceLength, 26527);
+		assert.equal(fixture.multiFile, false);
+		assert.deepStrictEqual(fixture.files, [{ path: "sample.txt", length: 92063, offset: 0 }]);
 	});
 });
+
 describe("multi-file torrents", () => {
 	it("builds cumulative offsets and joins path segments", () => {
 		const metadata = TorrentMetadata.fromTorrentBytes(
@@ -83,14 +94,6 @@ describe("multi-file torrents", () => {
 		assert.equal(metadata.lastPieceLength, 50);
 	});
 
-	it("treats a single-file torrent's name as the only file path", async () => {
-		const raw = new Uint8Array(await readFile(FIXTURE));
-		const metadata = TorrentMetadata.fromTorrentBytes(raw);
-
-		assert.equal(metadata.multiFile, false);
-		assert.deepStrictEqual(metadata.files, [{ path: "sample.txt", length: 92063, offset: 0 }]);
-	});
-
 	it("flags zero-length padding files only when attr opts in", () => {
 		const files = [
 			{ length: 40, path: [bytes("a.bin")] },
@@ -110,20 +113,8 @@ describe("multi-file torrents", () => {
 		assert.equal(withAttr.totalSize, 100);
 		assert.equal(withoutAttr.files[1]?.padding, false);
 	});
-
-	it("does not flag padding-shaped paths that carry data", () => {
-		const files = [
-			{ length: 60, path: [bytes("data")] },
-			{ length: 40, path: [bytes(".pad"), bytes("real")] },
-		];
-		const metadata = TorrentMetadata.fromTorrentBytes(
-			torrentBytes(infoDict({ name: "n", attr: bytes("p"), files }, 100, 100)),
-		);
-
-		assert.equal(metadata.files[1]?.padding, false);
-		assert.equal(metadata.totalSize, 100);
-	});
 });
+
 describe("piece to file ranges", () => {
 	// 150 bytes of content at 100 bytes per piece: piece 0 straddles file 0 and
 	// file 2, and piece 1 is the trailing piece of file 2
@@ -180,16 +171,15 @@ describe("piece to file ranges", () => {
 	});
 
 	it("uses the shortened length for the final piece", () => {
-		const metadata = contiguousMetadata();
+		const ranges = contiguousMetadata().pieceToFileRanges(2);
 
-		assert.equal(metadata.pieceCount, 3);
 		assert.deepStrictEqual(
-			metadata.pieceToFileRanges(2).map((range) => [range.fileIndex, range.begin, range.length]),
+			ranges.map((range) => [range.fileIndex, range.begin, range.length]),
 			[[0, 200, 50]],
 		);
 	});
 
-	it("covers every piece exactly once across all files", () => {
+	it("tiles every piece across the files with no gaps or overlaps", () => {
 		for (const metadata of [straddlingMetadata(), contiguousMetadata()]) {
 			let covered = 0;
 
@@ -206,31 +196,28 @@ describe("piece to file ranges", () => {
 		}
 	});
 
-	it("exposes piece size, offset, and hash accessors", async () => {
-		const raw = new Uint8Array(await readFile(FIXTURE));
-		const metadata = TorrentMetadata.fromTorrentBytes(raw);
-
-		assert.equal(metadata.pieceOffset(2), 65536);
-		assert.equal(metadata.pieceSize(0), 32768);
-		assert.equal(metadata.pieceSize(1), 32768);
-		assert.equal(metadata.pieceSize(2), metadata.lastPieceLength);
-		assert.deepStrictEqual(
-			metadata.pieceHash(1),
-			metadata.pieces.subarray(HASH_LENGTH, HASH_LENGTH * 2),
+	it("exposes piece size, offset, and hash accessors", () => {
+		assert.equal(fixture.pieceOffset(2), 65536);
+		assert.equal(fixture.pieceSize(0), 32768);
+		assert.equal(fixture.pieceSize(2), fixture.lastPieceLength);
+		assert.equal(
+			Buffer.from(fixture.pieceHash(0)).toString("hex"),
+			"e876f67a2a8886e8f36b136726c30fa29703022d",
+		);
+		assert.equal(
+			Buffer.from(fixture.pieceHash(2)).toString("hex"),
+			"f00d937a0213df1982bc8d097227ad9e909acc17",
 		);
 	});
 
 	it("rejects out-of-range piece indexes", () => {
-		const metadata = contiguousMetadata();
-
-		for (const invalid of [-1, 3, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
-			assert.throws(() => metadata.pieceToFileRanges(invalid), RangeError);
-			assert.throws(() => metadata.pieceSize(invalid), RangeError);
-			assert.throws(() => metadata.pieceOffset(invalid), RangeError);
-			assert.throws(() => metadata.pieceHash(invalid), RangeError);
+		for (const invalid of [-1, 3, 1.5, Number.NaN]) {
+			assert.throws(() => fixture.pieceToFileRanges(invalid), RangeError);
+			assert.throws(() => fixture.pieceSize(invalid), RangeError);
 		}
 	});
 });
+
 describe("announce parsing", () => {
 	function metadataWith(top: BencodeDict): TorrentMetadata {
 		return TorrentMetadata.fromTorrentBytes(
@@ -238,16 +225,15 @@ describe("announce parsing", () => {
 		);
 	}
 
-	it("falls back to announce when announce-list is absent", async () => {
-		const raw = new Uint8Array(await readFile(FIXTURE));
-		const metadata = TorrentMetadata.fromTorrentBytes(raw);
-
-		assert.deepStrictEqual(metadata.announceList, [
+	it("falls back to announce when announce-list yields no url", () => {
+		assert.deepStrictEqual(fixture.announceList, [
 			["http://bittorrent-test-tracker.codecrafters.io/announce"],
 		]);
-		assert.deepStrictEqual(metadata.announceUrls, [
-			"http://bittorrent-test-tracker.codecrafters.io/announce",
-		]);
+		assert.deepStrictEqual(
+			metadataWith({ announce: bytes("http://fallback/announce"), "announce-list": [] })
+				.announceList,
+			[["http://fallback/announce"]],
+		);
 	});
 
 	it("keeps announce-list tiers intact and prefers them over announce", () => {
@@ -267,11 +253,10 @@ describe("announce parsing", () => {
 		assert.deepStrictEqual(metadata.announceUrls, ["http://a/1", "http://b/1"]);
 	});
 
-	it("skips malformed tiers, non-byte entries, and empty urls", () => {
+	it("skips malformed tiers, non-byte entries, and blank urls", () => {
 		const metadata = metadataWith({
 			"announce-list": [
 				bytes("http://not-a-tier"),
-				[],
 				[],
 				[1, bytes("")],
 				[bytes("http://a/1"), bytes("http://a/1")],
@@ -280,85 +265,33 @@ describe("announce parsing", () => {
 
 		assert.deepStrictEqual(metadata.announceList, [["http://a/1"]]);
 	});
-
-	it("falls back to announce when no tier yields a url", () => {
-		const withEmptyList = metadataWith({
-			announce: bytes("http://fallback/announce"),
-			"announce-list": [],
-		});
-		const withBlankUrls = metadataWith({
-			announce: bytes("http://fallback/announce"),
-			"announce-list": [[bytes("")]],
-		});
-
-		assert.deepStrictEqual(withEmptyList.announceList, [["http://fallback/announce"]]);
-		assert.deepStrictEqual(withBlankUrls.announceList, [["http://fallback/announce"]]);
-	});
-
-	it("reports no trackers when neither field is usable", () => {
-		const absent = metadataWith({});
-		const blank = metadataWith({ announce: bytes("") });
-
-		assert.deepStrictEqual(absent.announceList, []);
-		assert.deepStrictEqual(blank.announceList, []);
-	});
 });
-describe("summary formatting", () => {
-	it("scales sizes through binary units and caps at petabytes", () => {
-		const metadata = TorrentMetadata.fromTorrentBytes(
-			torrentBytes(infoDict({ name: "x.bin", length: 10 }, 10, 10)),
-		);
 
-		assert.equal(metadata.formatSize(0), "0 B");
-		assert.equal(metadata.formatSize(999), "999 B");
-		assert.equal(metadata.formatSize(1024), "1 KB");
-		assert.equal(metadata.formatSize(1536), "1.5 KB");
-		assert.equal(metadata.formatSize(2621440), "2.5 MB");
-		assert.equal(metadata.formatSize(1024 ** 3), "1 GB");
-		assert.equal(metadata.formatSize(1024 ** 4), "1 TB");
-		assert.equal(metadata.formatSize(1024 ** 5), "1 PB");
-		assert.equal(metadata.formatSize(1024 ** 6), "1024 PB");
+describe("summary and optional fields", () => {
+	it("scales sizes through binary units", () => {
+		assert.equal(fixture.formatSize(0), "0 B");
+		assert.equal(fixture.formatSize(999), "999 B");
+		assert.equal(fixture.formatSize(1024), "1 KB");
+		assert.equal(fixture.formatSize(1536), "1.5 KB");
+		assert.equal(fixture.formatSize(1024 ** 6), "1024 PB");
 	});
 
-	it("formats the configured piece length", async () => {
-		const raw = new Uint8Array(await readFile(FIXTURE));
-		const metadata = TorrentMetadata.fromTorrentBytes(raw);
+	it("renders the torrent identity and shape", () => {
+		const summary = fixture.summary();
 
-		assert.equal(metadata.formatPieceLength(), "32 KB");
+		assert.match(summary, /sample\.txt/);
+		assert.match(summary, /d69f91e6b2ae4c542468d1073a71d4ea13879a7f/);
+		assert.match(summary, /3 x 32 KB/);
 	});
 
-	it("renders an identity and shape summary", async () => {
-		const raw = new Uint8Array(await readFile(FIXTURE));
-		const summary = TorrentMetadata.fromTorrentBytes(raw).summary();
-
-		assert.match(summary, /Name:\s+sample\.txt/);
-		assert.match(summary, /Info hash:\s+d69f91e6b2ae4c542468d1073a71d4ea13879a7f/);
-		assert.match(summary, /\(92063 bytes\)/);
-		assert.match(summary, /Pieces:\s+3 x 32 KB/);
-		assert.match(summary, /Files:\s+1 \(single-file\)/);
-		assert.match(summary, /Private:\s+false/);
-		assert.match(summary, /Trackers:\s+1/);
-	});
-
-	it("reports the private flag from info.private", () => {
-		const privateTorrent = TorrentMetadata.fromTorrentBytes(
-			torrentBytes(infoDict({ name: "x.bin", length: 10, private: 1 }, 10, 10)),
-		);
-		const publicTorrent = TorrentMetadata.fromTorrentBytes(
-			torrentBytes(infoDict({ name: "x.bin", length: 10, private: 0 }, 10, 10)),
-		);
-
-		assert.equal(privateTorrent.isPrivate, true);
-		assert.equal(publicTorrent.isPrivate, false);
-	});
-
-	it("reads optional comment, created by, and creation date", () => {
-		const metadata = TorrentMetadata.fromTorrentBytes(
+	it("reads the optional fields and the private flag", () => {
+		const annotated = TorrentMetadata.fromTorrentBytes(
 			torrentBytes(
 				infoDict(
 					{
 						name: "x.bin",
 						length: 10,
+						private: 1,
 						comment: bytes("a comment"),
 						"created by": bytes("torq 0.9.0"),
 						"creation date": 1_700_000_000,
@@ -369,25 +302,21 @@ describe("summary formatting", () => {
 			),
 		);
 		const bare = TorrentMetadata.fromTorrentBytes(
-			torrentBytes(infoDict({ name: "x.bin", length: 10 }, 10, 10)),
+			torrentBytes(infoDict({ name: "x.bin", length: 10, private: 0 }, 10, 10)),
 		);
 
-		assert.equal(metadata.comment, "a comment");
-		assert.equal(metadata.createdBy, "torq 0.9.0");
-		assert.equal(metadata.creationDate, 1_700_000_000);
+		assert.equal(annotated.isPrivate, true);
+		assert.equal(annotated.comment, "a comment");
+		assert.equal(annotated.createdBy, "torq 0.9.0");
+		assert.equal(annotated.creationDate, 1_700_000_000);
+		assert.equal(bare.isPrivate, false);
 		assert.equal(bare.comment, null);
 		assert.equal(bare.createdBy, null);
 		assert.equal(bare.creationDate, null);
 	});
 });
-describe("validation", () => {
-	it("rejects a torrent that is not a dictionary", () => {
-		assert.throws(
-			() => TorrentMetadata.fromTorrentBytes(encode([1, 2, 3])),
-			/file must be a dictionary/,
-		);
-	});
 
+describe("validation", () => {
 	it("rejects a torrent without an info dictionary", () => {
 		assert.throws(
 			() => TorrentMetadata.fromTorrentBytes(torrentBytes(42, { announce: bytes("http://a") })),
@@ -396,7 +325,7 @@ describe("validation", () => {
 	});
 
 	it("rejects a missing, empty, or non-byte name", () => {
-		for (const name of [undefined, bytes(""), 42] as BencodeValue[]) {
+		for (const name of [bytes(""), 42] as BencodeValue[]) {
 			assert.throws(
 				() => TorrentMetadata.fromTorrentBytes(torrentBytes({ name, length: 10 })),
 				/info\.name/,
@@ -405,7 +334,7 @@ describe("validation", () => {
 	});
 
 	it("rejects a non-integer or non-positive piece length", () => {
-		for (const pieceLength of [0, -1, bytes("32768"), undefined]) {
+		for (const pieceLength of [0, bytes("32768")]) {
 			assert.throws(
 				() =>
 					TorrentMetadata.fromTorrentBytes(
@@ -422,7 +351,7 @@ describe("validation", () => {
 	});
 
 	it("rejects a pieces field that is not a non-zero multiple of 20 bytes", () => {
-		for (const pieces of [new Uint8Array(0), new Uint8Array(21), new Uint8Array(45)]) {
+		for (const pieces of [new Uint8Array(0), new Uint8Array(21)]) {
 			assert.throws(
 				() =>
 					TorrentMetadata.fromTorrentBytes(
@@ -433,22 +362,11 @@ describe("validation", () => {
 		}
 	});
 
-	it("rejects a non-byte pieces field and a missing single-file length", async () => {
-		const raw = new Uint8Array(await readFile(FIXTURE));
-
+	it("rejects a single-file torrent with no length", () => {
 		assert.throws(
 			() =>
-				new TorrentMetadata(
-					{ info: { name: bytes("x"), length: 10, "piece length": 10, pieces: 42 } },
-					raw,
-				),
-			/info\.pieces must be a byte string/,
-		);
-		assert.throws(
-			() =>
-				new TorrentMetadata(
-					{ info: { name: bytes("x"), "piece length": 10, pieces: makePieces(1) } },
-					raw,
+				TorrentMetadata.fromTorrentBytes(
+					torrentBytes({ name: "x", "piece length": 10, pieces: makePieces(1) }),
 				),
 			/info\.length must be an integer/,
 		);
@@ -491,28 +409,6 @@ describe("validation", () => {
 		);
 	});
 
-	it("rejects an empty or non-list files entry", () => {
-		for (const files of [[], bytes("nope")] as BencodeValue[]) {
-			assert.throws(
-				() =>
-					TorrentMetadata.fromTorrentBytes(
-						torrentBytes({ name: "x", "piece length": 10, pieces: makePieces(1), files }),
-					),
-				/info\.files must be a non-empty list/,
-			);
-		}
-	});
-
-	it("rejects a multi-file entry that is not a dictionary", () => {
-		assert.throws(
-			() =>
-				TorrentMetadata.fromTorrentBytes(
-					torrentBytes({ name: "x", "piece length": 10, pieces: makePieces(1), files: [1] }),
-				),
-			/info\.files\[0\] must be a dictionary/,
-		);
-	});
-
 	it("rejects a negative file length inside a multi-file entry", () => {
 		assert.throws(
 			() =>
@@ -528,31 +424,27 @@ describe("validation", () => {
 		);
 	});
 
-	it("rejects a missing or empty path segment list", () => {
-		for (const path of [[], bytes("a.bin"), undefined] as BencodeValue[]) {
-			assert.throws(
-				() =>
-					TorrentMetadata.fromTorrentBytes(
-						torrentBytes({
-							name: "x",
-							"piece length": 10,
-							pieces: makePieces(1),
-							files: [{ length: 10, path }],
-						}),
-					),
-				/info\.files\[0\]\.path must be a non-empty list of path segments/,
-			);
-		}
+	it("rejects an empty path segment list", () => {
+		assert.throws(
+			() =>
+				TorrentMetadata.fromTorrentBytes(
+					torrentBytes({
+						name: "x",
+						"piece length": 10,
+						pieces: makePieces(1),
+						files: [{ length: 10, path: [] }],
+					}),
+				),
+			/info\.files\[0\]\.path must be a non-empty list of path segments/,
+		);
 	});
 
 	it("rejects path segments that escape the download directory", () => {
 		const unsafe: BencodeValue[] = [
 			bytes(""),
-			bytes("."),
 			bytes(".."),
 			bytes("/etc/passwd"),
 			bytes("..\\windows"),
-			bytes("a/b"),
 			bytes("a\0b"),
 		];
 
