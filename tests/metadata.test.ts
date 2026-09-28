@@ -267,7 +267,7 @@ describe("announce parsing", () => {
 	});
 });
 
-describe("summary and optional fields", () => {
+describe("summary formatting", () => {
 	it("scales sizes through binary units", () => {
 		assert.equal(fixture.formatSize(0), "0 B");
 		assert.equal(fixture.formatSize(999), "999 B");
@@ -284,35 +284,16 @@ describe("summary and optional fields", () => {
 		assert.match(summary, /3 x 32 KB/);
 	});
 
-	it("reads the optional fields and the private flag", () => {
-		const annotated = TorrentMetadata.fromTorrentBytes(
-			torrentBytes(
-				infoDict(
-					{
-						name: "x.bin",
-						length: 10,
-						private: 1,
-						comment: bytes("a comment"),
-						"created by": bytes("torq 0.9.0"),
-						"creation date": 1_700_000_000,
-					},
-					10,
-					10,
-				),
-			),
+	it("reports the private flag from info.private", () => {
+		const privateTorrent = TorrentMetadata.fromTorrentBytes(
+			torrentBytes(infoDict({ name: "x.bin", length: 10, private: 1 }, 10, 10)),
 		);
-		const bare = TorrentMetadata.fromTorrentBytes(
+		const publicTorrent = TorrentMetadata.fromTorrentBytes(
 			torrentBytes(infoDict({ name: "x.bin", length: 10, private: 0 }, 10, 10)),
 		);
 
-		assert.equal(annotated.isPrivate, true);
-		assert.equal(annotated.comment, "a comment");
-		assert.equal(annotated.createdBy, "torq 0.9.0");
-		assert.equal(annotated.creationDate, 1_700_000_000);
-		assert.equal(bare.isPrivate, false);
-		assert.equal(bare.comment, null);
-		assert.equal(bare.createdBy, null);
-		assert.equal(bare.creationDate, null);
+		assert.equal(privateTorrent.isPrivate, true);
+		assert.equal(publicTorrent.isPrivate, false);
 	});
 });
 

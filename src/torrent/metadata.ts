@@ -110,9 +110,6 @@ export class TorrentMetadata {
 	readonly files: FileInfo[];
 	readonly multiFile: boolean;
 	readonly isPrivate: boolean;
-	readonly comment: string | null;
-	readonly createdBy: string | null;
-	readonly creationDate: number | null;
 	readonly announceList: string[][];
 	readonly announceUrls: string[];
 
@@ -138,10 +135,6 @@ export class TorrentMetadata {
 		this.infoHash = new Uint8Array(createHash("sha1").update(extractInfoBytes(rawBytes)).digest());
 
 		this.isPrivate = info.private === 1;
-		this.comment = info.comment instanceof Uint8Array ? decoder.decode(info.comment) : null;
-		this.createdBy =
-			info["created by"] instanceof Uint8Array ? decoder.decode(info["created by"]) : null;
-		this.creationDate = typeof info["creation date"] === "number" ? info["creation date"] : null;
 
 		this.announceList = readAnnounceList(dict);
 		this.announceUrls = this.announceList
