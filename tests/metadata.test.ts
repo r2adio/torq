@@ -231,3 +231,152 @@ describe("piece to file ranges", () => {
 		}
 	});
 });
+describe("announce parsing", () => {
+	function metadataWith(top: BencodeDict): TorrentMetadata {
+		return TorrentMetadata.fromTorrentBytes(
+			torrentBytes(infoDict({ name: "x.bin", length: 10 }, 10, 10), top),
+		);
+	}
+
+	it("falls back to announce when announce-list is absent", async () => {
+		const raw = new Uint8Array(await readFile(FIXTURE));
+		const metadata = TorrentMetadata.fromTorrentBytes(raw);
+
+		assert.deepStrictEqual(metadata.announceList, [
+			["http://bittorrent-test-tracker.codecrafters.io/announce"],
+		]);
+		assert.deepStrictEqual(metadata.announceUrls, [
+			"http://bittorrent-test-tracker.codecrafters.io/announce",
+		]);
+	});
+
+	it("keeps announce-list tiers intact and prefers them over announce", () => {
+		const metadata = metadataWith({
+			announce: bytes("http://single/announce"),
+			"announce-list": [[bytes("http://a/1"), bytes("http://a/2")], [bytes("http://b/1")]],
+		});
+
+		assert.deepStrictEqual(metadata.announceList, [["http://a/1", "http://a/2"], ["http://b/1"]]);
+	});
+
+	it("flattens tiers into deduplicated announce urls", () => {
+		const metadata = metadataWith({
+			"announce-list": [[bytes("http://a/1")], [bytes("http://a/1"), bytes("http://b/1")]],
+		});
+
+		assert.deepStrictEqual(metadata.announceUrls, ["http://a/1", "http://b/1"]);
+	});
+
+	it("skips malformed tiers, non-byte entries, and empty urls", () => {
+		const metadata = metadataWith({
+			"announce-list": [
+				bytes("http://not-a-tier"),
+				[],
+				[],
+				[1, bytes("")],
+				[bytes("http://a/1"), bytes("http://a/1")],
+			],
+		});
+
+		assert.deepStrictEqual(metadata.announceList, [["http://a/1"]]);
+	});
+
+	it("falls back to announce when no tier yields a url", () => {
+		const withEmptyList = metadataWith({
+			announce: bytes("http://fallback/announce"),
+			"announce-list": [],
+		});
+		const withBlankUrls = metadataWith({
+			announce: bytes("http://fallback/announce"),
+			"announce-list": [[bytes("")]],
+		});
+
+		assert.deepStrictEqual(withEmptyList.announceList, [["http://fallback/announce"]]);
+		assert.deepStrictEqual(withBlankUrls.announceList, [["http://fallback/announce"]]);
+	});
+
+	it("reports no trackers when neither field is usable", () => {
+		const absent = metadataWith({});
+		const blank = metadataWith({ announce: bytes("") });
+
+		assert.deepStrictEqual(absent.announceList, []);
+		assert.deepStrictEqual(blank.announceList, []);
+	});
+});
+describe("summary formatting", () => {
+	it("scales sizes through binary units and caps at petabytes", () => {
+		const metadata = TorrentMetadata.fromTorrentBytes(
+			torrentBytes(infoDict({ name: "x.bin", length: 10 }, 10, 10)),
+		);
+
+		assert.equal(metadata.formatSize(0), "0 B");
+		assert.equal(metadata.formatSize(999), "999 B");
+		assert.equal(metadata.formatSize(1024), "1 KB");
+		assert.equal(metadata.formatSize(1536), "1.5 KB");
+		assert.equal(metadata.formatSize(2621440), "2.5 MB");
+		assert.equal(metadata.formatSize(1024 ** 3), "1 GB");
+		assert.equal(metadata.formatSize(1024 ** 4), "1 TB");
+		assert.equal(metadata.formatSize(1024 ** 5), "1 PB");
+		assert.equal(metadata.formatSize(1024 ** 6), "1024 PB");
+	});
+
+	it("formats the configured piece length", async () => {
+		const raw = new Uint8Array(await readFile(FIXTURE));
+		const metadata = TorrentMetadata.fromTorrentBytes(raw);
+
+		assert.equal(metadata.formatPieceLength(), "32 KB");
+	});
+
+	it("renders an identity and shape summary", async () => {
+		const raw = new Uint8Array(await readFile(FIXTURE));
+		const summary = TorrentMetadata.fromTorrentBytes(raw).summary();
+
+		assert.match(summary, /Name:\s+sample\.txt/);
+		assert.match(summary, /Info hash:\s+d69f91e6b2ae4c542468d1073a71d4ea13879a7f/);
+		assert.match(summary, /\(92063 bytes\)/);
+		assert.match(summary, /Pieces:\s+3 x 32 KB/);
+		assert.match(summary, /Files:\s+1 \(single-file\)/);
+		assert.match(summary, /Private:\s+false/);
+		assert.match(summary, /Trackers:\s+1/);
+	});
+
+	it("reports the private flag from info.private", () => {
+		const privateTorrent = TorrentMetadata.fromTorrentBytes(
+			torrentBytes(infoDict({ name: "x.bin", length: 10, private: 1 }, 10, 10)),
+		);
+		const publicTorrent = TorrentMetadata.fromTorrentBytes(
+			torrentBytes(infoDict({ name: "x.bin", length: 10, private: 0 }, 10, 10)),
+		);
+
+		assert.equal(privateTorrent.isPrivate, true);
+		assert.equal(publicTorrent.isPrivate, false);
+	});
+
+	it("reads optional comment, created by, and creation date", () => {
+		const metadata = TorrentMetadata.fromTorrentBytes(
+			torrentBytes(
+				infoDict(
+					{
+						name: "x.bin",
+						length: 10,
+						comment: bytes("a comment"),
+						"created by": bytes("torq 0.9.0"),
+						"creation date": 1_700_000_000,
+					},
+					10,
+					10,
+				),
+			),
+		);
+		const bare = TorrentMetadata.fromTorrentBytes(
+			torrentBytes(infoDict({ name: "x.bin", length: 10 }, 10, 10)),
+		);
+
+		assert.equal(metadata.comment, "a comment");
+		assert.equal(metadata.createdBy, "torq 0.9.0");
+		assert.equal(metadata.creationDate, 1_700_000_000);
+		assert.equal(bare.comment, null);
+		assert.equal(bare.createdBy, null);
+		assert.equal(bare.creationDate, null);
+	});
+});
