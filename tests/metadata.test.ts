@@ -380,3 +380,195 @@ describe("summary formatting", () => {
 		assert.equal(bare.creationDate, null);
 	});
 });
+describe("validation", () => {
+	it("rejects a torrent that is not a dictionary", () => {
+		assert.throws(
+			() => TorrentMetadata.fromTorrentBytes(encode([1, 2, 3])),
+			/file must be a dictionary/,
+		);
+	});
+
+	it("rejects a torrent without an info dictionary", () => {
+		assert.throws(
+			() => TorrentMetadata.fromTorrentBytes(torrentBytes(42, { announce: bytes("http://a") })),
+			/info dictionary must be a dictionary/,
+		);
+	});
+
+	it("rejects a missing, empty, or non-byte name", () => {
+		for (const name of [undefined, bytes(""), 42] as BencodeValue[]) {
+			assert.throws(
+				() => TorrentMetadata.fromTorrentBytes(torrentBytes({ name, length: 10 })),
+				/info\.name/,
+			);
+		}
+	});
+
+	it("rejects a non-integer or non-positive piece length", () => {
+		for (const pieceLength of [0, -1, bytes("32768"), undefined]) {
+			assert.throws(
+				() =>
+					TorrentMetadata.fromTorrentBytes(
+						torrentBytes({
+							name: "x",
+							length: 10,
+							"piece length": pieceLength,
+							pieces: makePieces(1),
+						}),
+					),
+				/info\.piece length/,
+			);
+		}
+	});
+
+	it("rejects a pieces field that is not a non-zero multiple of 20 bytes", () => {
+		for (const pieces of [new Uint8Array(0), new Uint8Array(21), new Uint8Array(45)]) {
+			assert.throws(
+				() =>
+					TorrentMetadata.fromTorrentBytes(
+						torrentBytes({ name: "x", length: 10, "piece length": 10, pieces }),
+					),
+				/info\.pieces must be a non-zero multiple of 20 bytes/,
+			);
+		}
+	});
+
+	it("rejects a non-byte pieces field and a missing single-file length", async () => {
+		const raw = new Uint8Array(await readFile(FIXTURE));
+
+		assert.throws(
+			() =>
+				new TorrentMetadata(
+					{ info: { name: bytes("x"), length: 10, "piece length": 10, pieces: 42 } },
+					raw,
+				),
+			/info\.pieces must be a byte string/,
+		);
+		assert.throws(
+			() =>
+				new TorrentMetadata(
+					{ info: { name: bytes("x"), "piece length": 10, pieces: makePieces(1) } },
+					raw,
+				),
+			/info\.length must be an integer/,
+		);
+	});
+
+	it("rejects a piece count that disagrees with the total size", () => {
+		assert.throws(
+			() =>
+				TorrentMetadata.fromTorrentBytes(
+					torrentBytes({ name: "x", length: 150, "piece length": 100, pieces: makePieces(1) }),
+				),
+			/declares 1 pieces but 150 bytes/,
+		);
+		assert.throws(
+			() =>
+				TorrentMetadata.fromTorrentBytes(
+					torrentBytes({ name: "x", length: 10, "piece length": 10, pieces: makePieces(2) }),
+				),
+			/declares 2 pieces but 10 bytes/,
+		);
+	});
+
+	it("rejects a torrent with no content", () => {
+		assert.throws(
+			() =>
+				TorrentMetadata.fromTorrentBytes(
+					torrentBytes({ name: "x", length: 0, "piece length": 100, pieces: makePieces(1) }),
+				),
+			/no content/,
+		);
+	});
+
+	it("rejects a negative single-file length", () => {
+		assert.throws(
+			() =>
+				TorrentMetadata.fromTorrentBytes(
+					torrentBytes({ name: "x", length: -5, "piece length": 10, pieces: makePieces(1) }),
+				),
+			/info\.length must not be negative/,
+		);
+	});
+
+	it("rejects an empty or non-list files entry", () => {
+		for (const files of [[], bytes("nope")] as BencodeValue[]) {
+			assert.throws(
+				() =>
+					TorrentMetadata.fromTorrentBytes(
+						torrentBytes({ name: "x", "piece length": 10, pieces: makePieces(1), files }),
+					),
+				/info\.files must be a non-empty list/,
+			);
+		}
+	});
+
+	it("rejects a multi-file entry that is not a dictionary", () => {
+		assert.throws(
+			() =>
+				TorrentMetadata.fromTorrentBytes(
+					torrentBytes({ name: "x", "piece length": 10, pieces: makePieces(1), files: [1] }),
+				),
+			/info\.files\[0\] must be a dictionary/,
+		);
+	});
+
+	it("rejects a negative file length inside a multi-file entry", () => {
+		assert.throws(
+			() =>
+				TorrentMetadata.fromTorrentBytes(
+					torrentBytes({
+						name: "x",
+						"piece length": 10,
+						pieces: makePieces(1),
+						files: [{ length: -1, path: [bytes("a.bin")] }],
+					}),
+				),
+			/info\.files\[0\]\.length must not be negative/,
+		);
+	});
+
+	it("rejects a missing or empty path segment list", () => {
+		for (const path of [[], bytes("a.bin"), undefined] as BencodeValue[]) {
+			assert.throws(
+				() =>
+					TorrentMetadata.fromTorrentBytes(
+						torrentBytes({
+							name: "x",
+							"piece length": 10,
+							pieces: makePieces(1),
+							files: [{ length: 10, path }],
+						}),
+					),
+				/info\.files\[0\]\.path must be a non-empty list of path segments/,
+			);
+		}
+	});
+
+	it("rejects path segments that escape the download directory", () => {
+		const unsafe: BencodeValue[] = [
+			bytes(""),
+			bytes("."),
+			bytes(".."),
+			bytes("/etc/passwd"),
+			bytes("..\\windows"),
+			bytes("a/b"),
+			bytes("a\0b"),
+		];
+
+		for (const segment of unsafe) {
+			assert.throws(
+				() =>
+					TorrentMetadata.fromTorrentBytes(
+						torrentBytes({
+							name: "x",
+							"piece length": 10,
+							pieces: makePieces(1),
+							files: [{ length: 10, path: [segment] }],
+						}),
+					),
+				/info\.files\[0\]\.path contains an (invalid|unsafe) path segment/,
+			);
+		}
+	});
+});
