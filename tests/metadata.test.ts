@@ -100,6 +100,8 @@ describe("multi-file torrents", () => {
 		const files = [
 			{ length: 40, path: [bytes("a.bin")] },
 			{ length: 0, path: [bytes(".pad"), bytes("40")] },
+			{ length: 0, path: [bytes("padding.bin")] },
+			{ length: 0, path: [bytes("_____padding_file_1")] },
 			{ length: 60, path: [bytes("b.bin")] },
 		];
 
@@ -112,6 +114,8 @@ describe("multi-file torrents", () => {
 
 		assert.equal(withAttr.files[1]?.padding, true);
 		assert.equal(withAttr.files[1]?.offset, 40);
+		assert.equal(withAttr.files[2]?.padding, false);
+		assert.equal(withAttr.files[3]?.padding, true);
 		assert.equal(withAttr.totalSize, 100);
 		assert.equal(withoutAttr.files[1]?.padding, false);
 	});

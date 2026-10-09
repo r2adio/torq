@@ -3,7 +3,7 @@ import { type BencodeValue, decode, extractInfoBytes } from "@/torrent/parser.ts
 import type { FileInfo } from "@/torrent/types.ts";
 
 const HASH_LENGTH = 20;
-const PADDING_SEGMENT = /^(?:\.pad|_____padding_file|pad)/;
+const PADDING_SEGMENT = /^(?:\.pad$|_____padding_file)/;
 const SIZE_UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
 
 const decoder = new TextDecoder();
