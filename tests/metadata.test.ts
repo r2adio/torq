@@ -60,6 +60,8 @@ describe("torrent metadata", () => {
 		assert.equal(fixture.totalSize, 92063);
 		assert.equal(fixture.pieceLength, 32768);
 		assert.equal(fixture.pieceCount, 3);
+		assert.equal(fixture.pieces.length, fixture.pieceCount);
+		assert.ok(fixture.pieces.every((hash) => hash.length === HASH_LENGTH));
 		assert.equal(fixture.lastPieceLength, 26527);
 		assert.equal(fixture.multiFile, false);
 		assert.deepStrictEqual(fixture.files, [{ path: "sample.txt", length: 92063, offset: 0 }]);

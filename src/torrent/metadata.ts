@@ -103,7 +103,7 @@ export class TorrentMetadata {
 	readonly name: string;
 	readonly infoHash: Uint8Array;
 	readonly pieceLength: number;
-	readonly pieces: Uint8Array;
+	readonly pieces: Uint8Array[];
 	readonly pieceCount: number;
 	readonly lastPieceLength: number;
 	readonly totalSize: number;
@@ -125,12 +125,16 @@ export class TorrentMetadata {
 			throw new Error("Torrent info.piece length must be greater than zero");
 		}
 
-		this.pieces = requireBytes(info.pieces, "info.pieces");
-		if (this.pieces.length === 0 || this.pieces.length % HASH_LENGTH !== 0)
+		const rawPieces = requireBytes(info.pieces, "info.pieces");
+		if (rawPieces.length === 0 || rawPieces.length % HASH_LENGTH !== 0)
 			throw new Error(
-				`Torrent info.pieces must be a non-zero multiple of ${HASH_LENGTH} bytes, got ${this.pieces.length}`,
+				`Torrent info.pieces must be a non-zero multiple of ${HASH_LENGTH} bytes, got ${rawPieces.length}`,
 			);
-		this.pieceCount = this.pieces.length / HASH_LENGTH;
+		this.pieceCount = rawPieces.length / HASH_LENGTH;
+		this.pieces = [];
+		for (let index = 0; index < rawPieces.length; index += HASH_LENGTH) {
+			this.pieces.push(rawPieces.slice(index, index + HASH_LENGTH));
+		}
 
 		this.infoHash = new Uint8Array(createHash("sha1").update(extractInfoBytes(rawBytes)).digest());
 
@@ -181,7 +185,10 @@ export class TorrentMetadata {
 
 	pieceHash(pieceIndex: number): Uint8Array {
 		this.assertPieceIndex(pieceIndex);
-		return this.pieces.subarray(pieceIndex * HASH_LENGTH, (pieceIndex + 1) * HASH_LENGTH);
+		const hash = this.pieces[pieceIndex];
+		if (hash === undefined)
+			throw new RangeError(`Piece index ${pieceIndex} is out of range (0-${this.pieceCount - 1})`);
+		return hash;
 	}
 
 	pieceToFileRanges(pieceIndex: number): PieceFileRange[] {
