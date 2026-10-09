@@ -331,6 +331,16 @@ describe("validation", () => {
 		}
 	});
 
+	it("rejects a non-byte pieces field", () => {
+		assert.throws(
+			() =>
+				TorrentMetadata.fromTorrentBytes(
+					torrentBytes({ name: "x", length: 10, "piece length": 10, pieces: 42 }),
+				),
+			/info\.pieces must be a byte string/,
+		);
+	});
+
 	it("rejects a pieces field that is not a non-zero multiple of 20 bytes", () => {
 		for (const pieces of [new Uint8Array(0), new Uint8Array(21)]) {
 			assert.throws(
